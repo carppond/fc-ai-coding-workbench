@@ -10,13 +10,36 @@ use std::path::{Path, PathBuf};
 pub enum CodingCli {
     Omp,
     Pi,
+    Claude,
 }
 
 impl CodingCli {
+    pub(crate) const ALL: [Self; 3] = [Self::Omp, Self::Pi, Self::Claude];
+
     pub(crate) fn executable(self) -> &'static str {
         match self {
             Self::Omp => "omp",
             Self::Pi => "pi",
+            Self::Claude => "claude",
+        }
+    }
+
+    /// One-shot text generation: no saved session, tools, or extensions.
+    pub(crate) fn print_arguments(self) -> &'static [&'static str] {
+        match self {
+            Self::Omp | Self::Pi => &["--print", "--no-session", "--no-tools", "--no-extensions"],
+            // --print skips Claude's workspace trust prompt, so repository
+            // settings (which may define hooks) must not be loaded. User
+            // settings stay: they can carry the login or gateway config.
+            // `--tools=` is one token because PowerShell 5 drops empty arguments.
+            Self::Claude => &[
+                "--print",
+                "--no-session-persistence",
+                "--tools=",
+                "--strict-mcp-config",
+                "--disable-slash-commands",
+                "--setting-sources=user",
+            ],
         }
     }
 }
@@ -31,7 +54,7 @@ pub enum CliLaunchAction {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
-pub enum OmpApprovalMode {
+pub enum CliApprovalMode {
     Default,
     AlwaysAsk,
     AutoApprove,
@@ -156,8 +179,26 @@ pub(crate) fn resolve_program(program: &str, path: &str) -> AppResult<PathBuf> {
     )))
 }
 
+/// `path` is searched in order, except that Claude's native install location
+/// wins: an older npm copy often remains earlier in PATH after migrating.
+pub(crate) fn resolve_cli(cli: CodingCli, path: &str) -> AppResult<PathBuf> {
+    resolve_cli_with_home(cli, path, dirs::home_dir().as_deref())
+}
+
+fn resolve_cli_with_home(cli: CodingCli, path: &str, home: Option<&Path>) -> AppResult<PathBuf> {
+    if cli == CodingCli::Claude {
+        let native = home
+            .map(|home| home.join(".local").join("bin"))
+            .and_then(|directory| resolve_program(cli.executable(), directory.to_str()?).ok());
+        if let Some(native) = native {
+            return Ok(native);
+        }
+    }
+    resolve_program(cli.executable(), path)
+}
+
 pub(crate) fn resolve_executable(cli: CodingCli) -> AppResult<PathBuf> {
-    resolve_program(cli.executable(), user_shell_path())
+    resolve_cli(cli, user_shell_path())
 }
 
 /// Build non-interactive invocations without changing machine execution policy.
@@ -211,23 +252,33 @@ pub(crate) fn executable_command(
 pub(crate) fn launch_arguments(
     cli: CodingCli,
     action: CliLaunchAction,
-    approval: OmpApprovalMode,
+    approval: CliApprovalMode,
 ) -> AppResult<Vec<&'static str>> {
-    if cli == CodingCli::Pi && approval != OmpApprovalMode::Default {
-        return Err(AppError::General(
-            "Pi does not support OMP tool-approval policies".to_string(),
-        ));
-    }
     let mut arguments = Vec::with_capacity(2);
     match action {
         CliLaunchAction::New => {}
         CliLaunchAction::Continue => arguments.push("--continue"),
         CliLaunchAction::Resume => arguments.push("--resume"),
     }
-    match approval {
-        OmpApprovalMode::Default => {}
-        OmpApprovalMode::AlwaysAsk => arguments.push("--approval-mode=always-ask"),
-        OmpApprovalMode::AutoApprove => arguments.push("--auto-approve"),
+    match (cli, approval) {
+        (_, CliApprovalMode::Default) => {}
+        (CodingCli::Omp, CliApprovalMode::AlwaysAsk) => {
+            arguments.push("--approval-mode=always-ask");
+        }
+        (CodingCli::Omp, CliApprovalMode::AutoApprove) => arguments.push("--auto-approve"),
+        // Newer releases call this mode "manual" but still accept "default";
+        // older releases only know "default".
+        (CodingCli::Claude, CliApprovalMode::AlwaysAsk) => {
+            arguments.push("--permission-mode=default");
+        }
+        (CodingCli::Claude, CliApprovalMode::AutoApprove) => {
+            arguments.push("--dangerously-skip-permissions");
+        }
+        (CodingCli::Pi, _) => {
+            return Err(AppError::General(
+                "Pi does not support tool-approval policies".to_string(),
+            ));
+        }
     }
     Ok(arguments)
 }
@@ -293,7 +344,7 @@ fn quote_executable(executable: &Path, shell_name: &str) -> AppResult<String> {
 pub(crate) fn build_launch_command(
     cli: CodingCli,
     action: CliLaunchAction,
-    approval: OmpApprovalMode,
+    approval: CliApprovalMode,
     shell_name: &str,
     new_session_overlay: &Path,
 ) -> AppResult<String> {
@@ -416,9 +467,50 @@ mod tests {
         assert!(launch_arguments(
             CodingCli::Pi,
             CliLaunchAction::New,
-            OmpApprovalMode::AutoApprove
+            CliApprovalMode::AutoApprove
         )
         .is_err());
+    }
+
+    #[test]
+    fn claude_receives_its_own_permission_flags_not_omp_ones() {
+        let arguments =
+            |action, approval| launch_arguments(CodingCli::Claude, action, approval).unwrap();
+        assert!(arguments(CliLaunchAction::New, CliApprovalMode::Default).is_empty());
+        assert_eq!(
+            arguments(CliLaunchAction::Continue, CliApprovalMode::AlwaysAsk),
+            ["--continue", "--permission-mode=default"]
+        );
+        assert_eq!(
+            arguments(CliLaunchAction::Resume, CliApprovalMode::AutoApprove),
+            ["--resume", "--dangerously-skip-permissions"]
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn native_claude_wins_over_an_older_copy_earlier_in_path() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = std::env::temp_dir().join(format!("shiguang-claude-{}", uuid::Uuid::new_v4()));
+        let npm = root.join("npm");
+        let native = root.join(".local/bin");
+        for directory in [&npm, &native] {
+            std::fs::create_dir_all(directory).unwrap();
+            for name in ["claude", "omp"] {
+                let file = directory.join(name);
+                std::fs::write(&file, "").unwrap();
+                std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+            }
+        }
+        let path = npm.to_str().unwrap();
+        let preferred = resolve_cli_with_home(CodingCli::Claude, path, Some(&root));
+        let other_cli = resolve_cli_with_home(CodingCli::Omp, path, Some(&root));
+        std::fs::remove_file(native.join("claude")).unwrap();
+        let fallback = resolve_cli_with_home(CodingCli::Claude, path, Some(&root));
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(preferred.unwrap(), native.join("claude"));
+        assert_eq!(other_cli.unwrap(), npm.join("omp"));
+        assert_eq!(fallback.unwrap(), npm.join("claude"));
     }
 
     #[cfg(unix)]

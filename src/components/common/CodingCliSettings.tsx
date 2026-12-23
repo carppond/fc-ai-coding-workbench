@@ -1,5 +1,5 @@
 import { useId, useState } from "react";
-import { CODING_CLI_IDS, CODING_CLI_INFO, type CodingCli, type OmpApprovalMode } from "../../lib/codingCli";
+import { CODING_CLI_IDS, CODING_CLI_INFO, type CodingCli, type CliApprovalMode } from "../../lib/codingCli";
 import { useI18n } from "../../lib/i18n";
 import { useSettingsStore } from "../../stores/settingsStore";
 import { useConfirm } from "./ConfirmDialog";
@@ -10,12 +10,13 @@ export function CodingCliSettings({ compact = false }: { compact?: boolean }) {
   const { confirm } = useConfirm();
   const { toast } = useToast();
   const codingCli = useSettingsStore((state) => state.codingCli);
-  const approvalMode = useSettingsStore((state) => state.ompApprovalMode);
+  const approvalMode = useSettingsStore((state) => state.approvalModes[state.codingCli]);
   const setCodingCli = useSettingsStore((state) => state.setCodingCli);
-  const setApprovalMode = useSettingsStore((state) => state.setOmpApprovalMode);
+  const setApprovalMode = useSettingsStore((state) => state.setApprovalMode);
   const settingsLoading = useSettingsStore((state) => state.loading);
   const [saving, setSaving] = useState(false);
   const id = useId();
+  const cliInfo = CODING_CLI_INFO[codingCli];
 
   const saveCli = async (cli: CodingCli) => {
     setSaving(true);
@@ -28,19 +29,19 @@ export function CodingCliSettings({ compact = false }: { compact?: boolean }) {
     }
   };
 
-  const saveApproval = async (mode: OmpApprovalMode) => {
+  const saveApproval = async (mode: CliApprovalMode) => {
     setSaving(true);
     try {
       if (mode === "auto-approve" && approvalMode !== "auto-approve") {
         const accepted = await confirm({
           title: t("cli.autoApproveTitle"),
-          message: t("cli.autoApproveWarning"),
+          message: t("cli.autoApproveWarning").replace("{cli}", cliInfo.label),
           confirmLabel: t("cli.autoApproveConfirm"),
           kind: "warning",
         });
         if (accepted !== true) return;
       }
-      await setApprovalMode(mode);
+      await setApprovalMode(codingCli, mode);
     } catch (error) {
       toast(`${t("cli.saveFailed")}: ${String(error)}`, "error");
     } finally {
@@ -62,7 +63,7 @@ export function CodingCliSettings({ compact = false }: { compact?: boolean }) {
           {CODING_CLI_IDS.map((cli) => <option key={cli} value={cli}>{CODING_CLI_INFO[cli].label}</option>)}
         </select>
       </div>
-      {CODING_CLI_INFO[codingCli].supportsApproval ? (
+      {cliInfo.supportsApproval ? (
         <div className="coding-cli-settings__row">
           <label className="coding-cli-settings__label" htmlFor={`${id}-approval`}>{t("cli.approval")}</label>
           <select
@@ -71,7 +72,7 @@ export function CodingCliSettings({ compact = false }: { compact?: boolean }) {
             value={approvalMode}
             disabled={saving || settingsLoading}
             aria-describedby={`${id}-hint`}
-            onChange={(event) => void saveApproval(event.target.value as OmpApprovalMode)}
+            onChange={(event) => void saveApproval(event.target.value as CliApprovalMode)}
           >
             <option value="default">{t("cli.approvalDefault")}</option>
             <option value="always-ask">{t("cli.approvalAlwaysAsk")}</option>
@@ -80,7 +81,7 @@ export function CodingCliSettings({ compact = false }: { compact?: boolean }) {
         </div>
       ) : null}
       <p id={`${id}-hint`} className="coding-cli-settings__hint">
-        {t(codingCli === "omp" ? "cli.ompApprovalHint" : "cli.piTrustHint")}
+        {t(cliInfo.approvalHintKey)}
       </p>
     </div>
   );

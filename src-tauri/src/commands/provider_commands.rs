@@ -1,5 +1,5 @@
 use super::command_output_with_timeout;
-use crate::coding_cli::{executable_command, resolve_program, CodingCli};
+use crate::coding_cli::{executable_command, resolve_cli, CodingCli};
 use crate::errors::{AppError, AppResult};
 use crate::providers;
 use crate::state::AppState;
@@ -177,7 +177,7 @@ pub async fn generate_commit_message(project_path: String, cli: CodingCli) -> Ap
             ),
             None => discovered_path.to_string(),
         };
-        let executable = resolve_program(cli.executable(), &path)?;
+        let executable = resolve_cli(cli, &path)?;
         Ok((project_path, diff, executable, path))
     })
     .await?;
@@ -207,10 +207,7 @@ pub async fn generate_commit_message(project_path: String, cli: CodingCli) -> Ap
 
     // Ephemeral, tool-free generation uses only the selected CLI's own configuration.
     // Reuse the lazy shell environment cache without copying keys between CLIs.
-    let mut cmd = executable_command(
-        &executable,
-        &["--print", "--no-session", "--no-tools", "--no-extensions"],
-    )?;
+    let mut cmd = executable_command(&executable, cli.print_arguments())?;
     cmd.current_dir(&project_path)
         .env_clear()
         .envs(shell_env)

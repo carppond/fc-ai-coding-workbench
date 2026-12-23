@@ -2,7 +2,7 @@ English | [中文](README.zh-CN.md)
 
 # ShiGuang AI Coding Platform
 
-A desktop AI coding workbench integrating Git workflow, terminal, and AI provider interfaces, built with Tauri 2 for macOS, Windows, and Linux. Use OMP or Pi as coding clients with Claude, GPT, or other models supported by the selected CLI and your provider/account configuration.
+A desktop AI coding workbench integrating Git workflow, terminal, and AI provider interfaces, built with Tauri 2 for macOS, Windows, and Linux. Use OMP, Pi, or Claude Code as coding clients with Claude, GPT, or other models supported by the selected CLI and your provider/account configuration.
 
 ## Features
 
@@ -16,23 +16,24 @@ A desktop AI coding workbench integrating Git workflow, terminal, and AI provide
 - **Coding CLI Sessions** — OMP by default, remembered CLI selection, and New / Continue / Choose session actions; approval controls follow each CLI's capabilities
 - **Multiple Themes** — Built-in themes include Catppuccin Mocha/Latte, Dracula, Nord, Tokyo Night, and more; switch from the top bar
 - **Bilingual UI** — Switch between Chinese and English with one click
-- **Secure Storage** — In-app provider API keys use the system keychain; OMP and Pi retain their own authentication and model configuration
+- **Secure Storage** — In-app provider API keys use the system keychain; OMP, Pi, and Claude Code retain their own authentication and model configuration
 
 ## Entering the workbench
 
 - Startup keeps a lightweight loading placeholder, then opens the workbench without a setup wizard or completion flag.
 - With no project open, use **Open Project** to choose a folder. The terminal is already usable; opening the first project starts a terminal in that project's directory.
-- A missing selected CLI offers **Check / install OMP/Pi** beside the terminal actions. The setup dialog shows only that CLI and its installation requirements: native OMP needs no Node.js, npm, or Bun; Pi's npm channel requires Node.js/npm.
+- A missing selected CLI offers **Check / install OMP/Pi/Claude Code** beside the terminal actions. The setup dialog shows only that CLI and its installation requirements: native OMP and Claude Code installs need no Node.js or npm; the Pi and Claude Code npm channels require Node.js/npm.
 - Pull/push and AI commit-message generation check the tool they actually use. Missing external Git does not gate libgit2-based local operations; commit-only remains separate from commit-and-push.
 - Settings retains the full environment manager. Existing provider/model choices, CLI selection, approval settings, appearance preferences, credentials, and histories are preserved.
 
 ## Coding CLI workflow
 
-- Choose OMP or Pi in the terminal toolbar or settings. These are coding clients, not models; choose Claude, GPT, or another supported model inside the selected CLI. Its login/model configuration is independent of the in-app AI provider/model settings.
+- Choose OMP, Pi, or Claude Code in the terminal toolbar or settings. These are coding clients, not models; choose a supported model inside the selected CLI. Its login/model configuration is independent of the in-app AI provider/model settings.
 - The three actions use the current terminal pane's working directory. Busy or unverifiable terminals reject launches rather than injecting commands into a running TUI.
 - **New** always starts fresh. For OMP, a temporary per-run `autoResume: false` overlay prevents a global auto-resume preference from changing this action; the user's configuration is not rewritten.
 - **Continue** uses `--continue`; **Choose session** opens the CLI's `--resume` picker. Histories remain managed separately by each CLI.
-- OMP offers Follow configuration, Ask every time, and Auto-approve all tools. The last option includes command execution and requires explicit confirmation. Pi has no equivalent selector; its `--approve` flag is project trust, not per-tool approval.
+- OMP and Claude Code offer Follow configuration, Ask every time, and Auto-approve all tools, saved separately for each CLI. The last option includes command execution and requires explicit confirmation; for Claude Code it passes `--dangerously-skip-permissions`. Pi has no equivalent selector; its `--approve` flag is project trust, not per-tool approval.
+- If both a native and an npm copy of Claude Code are installed, the app uses the native one in `~/.local/bin`.
 - Commit-message generation uses the selected CLI in ephemeral, tool-free print mode. It produces text only and does not run `omp commit` or create a Git commit.
 - Existing coding-client files, shell configuration, credentials, and histories are left untouched. Switching clients does not convert or delete another client's configuration or history.
 
@@ -42,8 +43,8 @@ A desktop AI coding workbench integrating Git workflow, terminal, and AI provide
 - Terminal search, clear, and close use **Ctrl+Shift+F/K/W** on Windows/Linux. **Ctrl+Shift+C/V** copies/pastes; Ctrl+V and right-click paste remain available. Bare Ctrl+W/F/P remain available to CLI editing/model shortcuts, and Ctrl+C without a selection interrupts. macOS retains Command shortcuts; the file editor still uses Ctrl+W to close.
 - Multiline paste follows the foreground program's bracketed-paste mode, including CLIs launched from PowerShell, rather than guessing from the parent shell.
 - Windows drive, UNC, and `\\?\` paths retain their filesystem spelling when opening/saving files; case and separators are normalized only for project/Git comparisons. Terminals start directly in the project directory; CMD maps UNC shares with `pushd` at startup. UNC paths CMD cannot quote safely are rejected; use PowerShell for those paths.
-- Standard OMP/npm/Bun, Node.js, Git, and PowerShell installation directories are included in tool discovery and terminal PATH. Restart the app after changing a custom PATH location.
-- In-app API keys use **Windows Credential Manager**. If an older Windows build lost a saved key, save it again after updating; this does not affect OMP/Pi's own authentication.
+- Standard OMP/Claude Code/npm/Bun, Node.js, Git, and PowerShell installation directories are included in tool discovery and terminal PATH. Restart the app after changing a custom PATH location.
+- In-app API keys use **Windows Credential Manager**. If an older Windows build lost a saved key, save it again after updating; this does not affect the coding CLIs' own authentication.
 
 ## Screenshots
 
@@ -75,7 +76,7 @@ These images show an earlier UI; the current CLI controls are described above.
   - macOS: Xcode Command Line Tools
   - Windows: [WebView2](https://developer.microsoft.com/en-us/microsoft-edge/webview2/), Visual Studio Build Tools
   - Linux: `libwebkit2gtk-4.1-dev libgtk-3-dev libappindicator3-dev librsvg2-dev patchelf`
-- **Coding CLI runtime** — Native OMP needs neither Node.js nor Bun. Its Bun installation channel needs Bun >= 1.3.14; Pi's npm package needs Node.js >= 22.19.0 and npm.
+- **Coding CLI runtime** — Native OMP and Claude Code need neither Node.js nor Bun. OMP's Bun installation channel needs Bun >= 1.3.14; Pi's npm package needs Node.js >= 22.19.0 and npm; Claude Code's npm package needs Node.js >= 18 and npm.
 
 ## Quick Start
 
@@ -160,7 +161,7 @@ Build Artifacts:
 
 ## Notes
 
-1. **API Key Security** — In-app provider keys remain in the system keychain. CLI login and model settings belong to OMP/Pi; the app does not copy keys or write shell API variables.
+1. **API Key Security** — In-app provider keys remain in the system keychain. CLI login and model settings belong to OMP/Pi/Claude Code; the app does not copy keys or write shell API variables.
 2. **Proxy Settings** — Proxy configuration in the settings panel is persisted to the database and auto-restored on restart
 3. **Terminal Environment** — The terminal inherits the process environment and customizes its prompt for the current session without rewriting user shell profiles.
 4. **Git Operations** — To prevent accidental operations, staging automatically filters out `node_modules`, `.git`, `target`, and similar directories

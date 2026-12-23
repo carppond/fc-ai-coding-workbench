@@ -2,7 +2,9 @@ import { create } from "zustand";
 import type { ProviderConfig } from "../lib/types";
 import { DEFAULT_PROVIDERS } from "../lib/types";
 import type { EnvCheckResult, CliUpdateResult } from "../ipc/commands";
-import { CODING_CLI_IDS, type CodingCli, type OmpApprovalMode } from "../lib/codingCli";
+import {
+  CODING_CLI_IDS, parseApprovalMode, parseCodingCli, type CodingCli, type CliApprovalMode,
+} from "../lib/codingCli";
 import * as ipc from "../ipc/commands";
 
 export type Theme =
@@ -26,7 +28,8 @@ interface SettingsState {
   activeModel: string;
   activeMode: string;
   codingCli: CodingCli;
-  ompApprovalMode: OmpApprovalMode;
+  /** Per CLI: consent to auto-approve in one client must not carry to another. */
+  approvalModes: Record<CodingCli, CliApprovalMode>;
   theme: Theme;
   editorFontSize: number;
   terminalFontSize: number;
@@ -47,7 +50,7 @@ interface SettingsState {
   loadEnvironment: () => Promise<void>;
   refreshEnvCheck: () => Promise<void>;
   setCodingCli: (cli: CodingCli) => Promise<void>;
-  setOmpApprovalMode: (mode: OmpApprovalMode) => Promise<void>;
+  setApprovalMode: (cli: CodingCli, mode: CliApprovalMode) => Promise<void>;
   setActiveProvider: (provider: string) => Promise<void>;
   setActiveModel: (model: string) => Promise<void>;
   setActiveMode: (mode: string) => Promise<void>;
@@ -83,7 +86,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   activeModel: "claude-sonnet-4",
   activeMode: "code",
   codingCli: "omp",
-  ompApprovalMode: "default",
+  approvalModes: { omp: "default", pi: "default", claude: "default" },
   theme: "mocha" as Theme,
   editorFontSize: 13,
   terminalFontSize: 14,
@@ -182,7 +185,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   loadSettings: async () => {
     set({ loading: true });
     try {
-      const [providersVal, providerVal, modelVal, modeVal, themeVal, editorFsVal, terminalFsVal, chatFsVal, scrollbackVal, lineHeightVal, rendererVal, codingCliVal, approvalModeVal] = await Promise.all([
+      const [providersVal, providerVal, modelVal, modeVal, themeVal, editorFsVal, terminalFsVal, chatFsVal, scrollbackVal, lineHeightVal, rendererVal, codingCliVal, ompApprovalVal, claudeApprovalVal] = await Promise.all([
         ipc.getSetting("providers"),
         ipc.getSetting("active_provider"),
         ipc.getSetting("active_model"),
@@ -196,6 +199,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
         ipc.getSetting("terminal_renderer"),
         ipc.getSetting("coding_cli"),
         ipc.getSetting("omp_approval_mode"),
+        ipc.getSetting("claude_approval_mode"),
       ]);
 
       const theme = (THEME_ORDER.includes(themeVal as Theme) ? themeVal : "mocha") as Theme;
@@ -220,9 +224,12 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
         activeProvider: (providerVal as string) || "anthropic",
         activeModel: (modelVal as string) || "claude-sonnet-4",
         activeMode: (modeVal as string) || "code",
-        codingCli: codingCliVal === "pi" ? "pi" : "omp",
-        ompApprovalMode: approvalModeVal === "always-ask" || approvalModeVal === "auto-approve"
-          ? approvalModeVal : "default",
+        codingCli: parseCodingCli(codingCliVal),
+        approvalModes: {
+          omp: parseApprovalMode(ompApprovalVal),
+          pi: "default",
+          claude: parseApprovalMode(claudeApprovalVal),
+        },
         theme,
         editorFontSize,
         terminalFontSize,
@@ -242,9 +249,9 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     set({ codingCli: cli });
   },
 
-  setOmpApprovalMode: async (mode) => {
-    await ipc.setSetting("omp_approval_mode", mode);
-    set({ ompApprovalMode: mode });
+  setApprovalMode: async (cli, mode) => {
+    await ipc.setSetting(`${cli}_approval_mode`, mode);
+    set((state) => ({ approvalModes: { ...state.approvalModes, [cli]: mode } }));
   },
 
   setActiveProvider: async (provider) => {

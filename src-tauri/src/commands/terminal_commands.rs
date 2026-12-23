@@ -1,6 +1,6 @@
 use super::run_blocking;
 use crate::coding_cli::{
-    build_launch_command, resolve_executable, CliLaunchAction, CodingCli, OmpApprovalMode,
+    build_launch_command, resolve_executable, CliApprovalMode, CliLaunchAction, CodingCli,
 };
 use crate::errors::{AppError, AppResult};
 use crate::terminal::TerminalSession;
@@ -168,7 +168,7 @@ fn inspect_children(pid: u32) -> AppResult<(usize, bool)> {
     if count != 1 {
         return Ok((count, false));
     }
-    let cli_paths: Vec<PathBuf> = [CodingCli::Omp, CodingCli::Pi]
+    let cli_paths: Vec<PathBuf> = CodingCli::ALL
         .into_iter()
         .filter_map(|cli| resolve_executable(cli).ok()?.canonicalize().ok())
         .collect();
@@ -293,7 +293,7 @@ pub async fn launch_coding_cli(
     session_id: String,
     cli: CodingCli,
     action: CliLaunchAction,
-    approval: OmpApprovalMode,
+    approval: CliApprovalMode,
 ) -> AppResult<()> {
     let (pid, shell_name) = {
         let sessions = state

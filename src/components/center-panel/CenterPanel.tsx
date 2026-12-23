@@ -118,7 +118,7 @@ export function CenterPanel() {
   const { confirm } = useConfirm();
   const { toast } = useToast();
   const codingCli = useSettingsStore((s) => s.codingCli);
-  const ompApprovalMode = useSettingsStore((s) => s.ompApprovalMode);
+  const approvalMode = useSettingsStore((s) => s.approvalModes[s.codingCli]);
   const envCache = useSettingsStore((s) => s.envCache);
   const loadEnvironment = useSettingsStore((s) => s.loadEnvironment);
   const [setupTool, setSetupTool] = useState<CodingCli | null>(null);
@@ -453,7 +453,7 @@ export function CenterPanel() {
         sessionId,
         codingCli,
         action,
-        codingCli === "omp" ? ompApprovalMode : "default",
+        approvalMode,
       );
       if (file.openFilePath && useFileStore.getState().openFileVersion === file.openFileVersion) closeFile();
       requestAnimationFrame(() => {
@@ -467,7 +467,7 @@ export function CenterPanel() {
       launchInFlightRef.current = false;
       setLaunching(false);
     }
-  }, [activeTabId, tabs, codingCli, ompApprovalMode, closeFile, getActivePaneId, confirm, t, toast, loadEnvironment]);
+  }, [activeTabId, tabs, codingCli, approvalMode, closeFile, getActivePaneId, confirm, t, toast, loadEnvironment]);
 
   const selectedTab = tabs.find((tab) => tab.id === activeTabId);
   const selectedPaneId = selectedTab ? getActivePaneId(selectedTab) : "";

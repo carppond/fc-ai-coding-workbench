@@ -1,7 +1,7 @@
 # AI Coding Workbench — 功能清单与状态
 
 > 创建时间：2026-02-26；状态核对：2026-10-27（master `6ef4f4c`）。
-> 当前工作流为终端 OMP / Pi + Git 面板 + 文件编辑。下列状态以代码为准，README 为用户视角说明。
+> 当前工作流为终端 OMP / Pi / Claude Code + Git 面板 + 文件编辑。下列状态以代码为准，README 为用户视角说明。
 
 ---
 
@@ -10,7 +10,7 @@
 **涉及：** `right-panel/GitActions.tsx`、`stores/gitStore.ts`、`commands/provider_commands.rs::generate_commit_message`
 
 **已有：**
-- GitActions 的「AI 生成」按钮读取暂存 diff，交给所选 OMP / Pi 以打印模式生成（`--print --no-session --no-tools --no-extensions`），prompt + diff 经 stdin 传入，60 秒期限，只返回文字、不创建提交
+- GitActions 的「AI 生成」按钮读取暂存 diff，交给所选 CLI 以打印模式生成（禁用工具、不保存会话，参数见 `coding_cli.rs::print_arguments`），prompt + diff 经 stdin 传入，60 秒期限，只返回文字、不创建提交
 - 生成结果填入提交输入框，可编辑后提交
 
 **未做：**

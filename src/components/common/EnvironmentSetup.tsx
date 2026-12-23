@@ -4,7 +4,8 @@ import { CheckCircle, XCircle, RefreshCw, Download, ExternalLink, Loader } from 
 import * as ipc from "../../ipc/commands";
 import { useSettingsStore } from "../../stores/settingsStore";
 import { useI18n } from "../../lib/i18n";
-import { CODING_CLI_IDS, CODING_CLI_INFO, type CodingCli } from "../../lib/codingCli";
+import { CODING_CLI_IDS, type CodingCli } from "../../lib/codingCli";
+import { CLI_INSTALL_METHODS, CodingCliCard, npmChannelReady, type CliInstallMethod } from "./CodingCliCard";
 
 export type EnvironmentTool = "git" | CodingCli;
 
@@ -12,25 +13,9 @@ const ENVIRONMENT_CARDS: Record<EnvironmentTool | "all", readonly string[]> = {
   git: ["git"],
   omp: ["omp"],
   pi: ["node", "pi"],
-  all: ["git", "node", "omp", "pi"],
+  claude: ["claude"],
+  all: ["git", "node", ...CODING_CLI_IDS],
 };
-
-type OmpInstallMethod = "native" | "bun" | "brew";
-const OMP_INSTALL_METHODS: Record<OmpInstallMethod, string> = {
-  native: "cli.installNative",
-  bun: "cli.installBun",
-  brew: "cli.installBrew",
-};
-
-function versionAtLeast(version: string | null, minimum: readonly number[]): boolean {
-  const match = version?.match(/\bv?(\d+)\.(\d+)\.(\d+)(-[\w.-]+)?/);
-  if (!match || match[4]) return false;
-  for (let index = 0; index < minimum.length; index++) {
-    const part = Number(match[index + 1]);
-    if (part !== minimum[index]) return part > minimum[index];
-  }
-  return true;
-}
 
 interface EnvironmentSetupProps {
   compact?: boolean;
@@ -65,14 +50,14 @@ export function EnvironmentSetup({ compact = false, tool }: EnvironmentSetupProp
   const env = useSettingsStore((s) => s.envCache);
   const loading = useSettingsStore((s) => s.envChecking);
   const envError = useSettingsStore((s) => s.envError);
-  const updates = useSettingsStore((s) => s.cliUpdates);
-  const updateChecking = useSettingsStore((s) => s.cliUpdateChecking);
-  const updateErrors = useSettingsStore((s) => s.cliUpdateErrors);
+  const installedClis = env?.clis;
   const loadEnvironment = useSettingsStore((s) => s.loadEnvironment);
   const detect = useSettingsStore((s) => s.refreshEnvCheck);
   const [installing, setInstalling] = useState(false);
   const [installTarget, setInstallTarget] = useState<string | null>(null);
-  const [ompMethod, setOmpMethod] = useState<OmpInstallMethod>("native");
+  const [methods, setMethods] = useState<Record<CodingCli, CliInstallMethod>>({
+    omp: "native", pi: "npm", claude: "native",
+  });
   const [logs, setLogs] = useState<string[]>([]);
   const logRef = useRef<HTMLDivElement>(null);
   const cleanupRef = useRef<(() => void) | null>(null);
@@ -83,10 +68,18 @@ export function EnvironmentSetup({ compact = false, tool }: EnvironmentSetupProp
     void loadEnvironment();
   }, [loadEnvironment]);
 
+  // Preselect the channel an existing installation came from.
   useEffect(() => {
-    const method = env?.clis.omp.install_method;
-    if (method === "brew" || method === "bun" || method === "native") setOmpMethod(method);
-  }, [env]);
+    if (!installedClis) return;
+    setMethods((previous) => {
+      const next = { ...previous };
+      for (const cli of CODING_CLI_IDS) {
+        const detected = CLI_INSTALL_METHODS[cli].find((method) => method === installedClis[cli].install_method);
+        if (detected) next[cli] = detected;
+      }
+      return next;
+    });
+  }, [installedClis]);
 
   useEffect(() => {
     if (logRef.current) {
@@ -176,8 +169,7 @@ export function EnvironmentSetup({ compact = false, tool }: EnvironmentSetupProp
   const isMac = env.platform === "macos";
   const gitReady = env.git_installed;
   const nodeReady = env.node_installed;
-  const piRuntimeReady = nodeReady && env.npm_installed && versionAtLeast(env.node_version, [22, 19, 0]);
-  const bunReady = env.bun_installed && versionAtLeast(env.bun_version, [1, 3, 14]);
+  const piRuntimeReady = npmChannelReady(env, "pi");
 
   return (
     <div className={`env-setup ${compact ? "env-setup--compact" : ""}`}>
@@ -277,94 +269,19 @@ export function EnvironmentSetup({ compact = false, tool }: EnvironmentSetupProp
       </div>
       )}
 
-      {CODING_CLI_IDS.map((cli, index) => {
-        if (tool && tool !== cli) return null;
-        const status = env.clis[cli];
-        const method = cli === "omp" ? ompMethod : "npm";
-        const canInstall = cli === "pi" ? piRuntimeReady
-          : method === "bun" ? bunReady
-          : method === "brew" ? isMac && env.brew_installed : true;
-        const update = updates[cli];
-        return (
-          <div key={cli} className={`env-card env-card--fade-in ${status.installed ? "env-card--ok" : "env-card--missing"}`} style={{ animationDelay: `${0.1 + index * 0.05}s` }}>
-            <div className="env-card__header">
-              <div className="env-card__status">
-                {status.installed
-                  ? <CheckCircle size={18} className="env-card__icon env-card__icon--ok" />
-                  : <XCircle size={18} className="env-card__icon env-card__icon--missing" />}
-                <span className="env-card__name">{CODING_CLI_INFO[cli].label}</span>
-              </div>
-              {status.installed && status.version && <span className="env-card__version">{status.version}</span>}
-            </div>
-            {!status.installed && cli === "omp" && (
-              <>
-                <div className="env-card__method">
-                  <span className="env-card__method-label">{t("env.installMethod")}:</span>
-                  {(Object.keys(OMP_INSTALL_METHODS) as OmpInstallMethod[]).map((channel) => (
-                    channel !== "brew" || (isMac && env.brew_installed) ? (
-                      <label className="env-card__radio" key={channel}>
-                        <input
-                          type="radio"
-                          name="omp-install-method"
-                          value={channel}
-                          checked={ompMethod === channel}
-                          onChange={() => setOmpMethod(channel)}
-                          disabled={installing}
-                        />
-                        {t(OMP_INSTALL_METHODS[channel])}
-                      </label>
-                    ) : null
-                  ))}
-                </div>
-                {ompMethod === "native" && <div className="env-card__detail">{t("cli.ompNativeHint")}</div>}
-                {ompMethod === "bun" && (
-                  <div className="env-card__detail">
-                    {t("cli.bunRuntimeRequired")}{env.bun_version ? ` (${env.bun_version})` : ""}
-                  </div>
-                )}
-              </>
-            )}
-            {!status.installed && cli === "pi" && (
-              <div className="env-card__detail">{t("cli.piRuntimeRequired")}</div>
-            )}
-            {status.installed && status.install_method && (
-              <div className="env-card__detail">{t("env.installedVia")} {status.install_method}</div>
-            )}
-            {status.installed && updateChecking[cli] && (
-              <div className="env-card__detail">{t("env.checkingUpdate")}</div>
-            )}
-            {status.installed && updateErrors[cli] && (
-              <div className="env-card__detail" title={updateErrors[cli]}>{t("env.updateCheckFailed")}</div>
-            )}
-            <div className="env-card__actions">
-              {!status.installed ? (
-                <button
-                  className="btn btn--sm btn--primary"
-                  disabled={installing || !canInstall}
-                  onClick={() => void runCommand("install_cli", method, cli)}
-                >
-                  <Download size={14} />
-                  {installTarget === `install_cli:${cli}` ? t("env.installing") : `${t("cli.install")} ${CODING_CLI_INFO[cli].label}`}
-                </button>
-              ) : update?.update_available ? (
-                <button
-                  className="btn btn--sm btn--ghost"
-                  disabled={installing}
-                  onClick={() => void runCommand("update_cli", status.install_method || (cli === "omp" ? "native" : "npm"), cli)}
-                >
-                  {installTarget === `update_cli:${cli}`
-                    ? t("env.installing") : `${t("env.update")} → ${update.latest_version}`}
-                </button>
-              ) : null}
-              {!status.installed && cli === "omp" && ompMethod === "bun" && !bunReady && (
-                <button className="btn btn--sm btn--ghost" onClick={() => window.open("https://bun.sh", "_blank")}>
-                  <ExternalLink size={14} /> {t("cli.openBun")}
-                </button>
-              )}
-            </div>
-          </div>
-        );
-      })}
+      {CODING_CLI_IDS.map((cli, index) => (!tool || tool === cli) && (
+        <CodingCliCard
+          key={cli}
+          cli={cli}
+          env={env}
+          method={methods[cli]}
+          installing={installing}
+          installTarget={installTarget}
+          animationDelay={`${0.1 + index * 0.05}s`}
+          onMethodChange={(target, method) => setMethods((previous) => ({ ...previous, [target]: method }))}
+          onRun={(commandType, method, target) => void runCommand(commandType, method, target)}
+        />
+      ))}
 
       {/* Log area */}
       {logs.length > 0 && (

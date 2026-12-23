@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { CodingCli, CliLaunchAction, OmpApprovalMode } from "../lib/codingCli";
+import type { CodingCli, CliLaunchAction, CliApprovalMode } from "../lib/codingCli";
 import type {
   Workspace,
   Project,
@@ -414,7 +414,7 @@ export const launchCodingCli = (
   sessionId: string,
   cli: CodingCli,
   action: CliLaunchAction,
-  approval: OmpApprovalMode,
+  approval: CliApprovalMode,
 ) => invoke<void>("launch_coding_cli", { sessionId, cli, action, approval });
 
 export const warmupTerminal = (initialDir?: string) =>

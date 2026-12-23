@@ -51,8 +51,8 @@ export function GuideModal({ open, onClose }: GuideModalProps) {
 
           <section className="guide-section">
             <h2 className="guide-section__title">{t("cli.guide.rules")}</h2>
-            <p>{t("cli.guide.rulesHint")}</p>
-            <pre className="guide-pre">AGENTS.md</pre>
+            <p>{t("cli.guide.rulesHint").replace("{file}", cli.rulesFile)}</p>
+            <pre className="guide-pre">{cli.rulesFile}</pre>
             <p>{t("cli.guide.rulesContent")}</p>
             <p>{t("cli.guide.rulesCompatibility")}</p>
             <div className="guide-tip">{t("cli.guide.memoryScope")}</div>
@@ -60,7 +60,7 @@ export function GuideModal({ open, onClose }: GuideModalProps) {
 
           <section className="guide-section">
             <h2 className="guide-section__title">{t("cli.guide.approval")}</h2>
-            <p>{t(cli.supportsApproval ? "cli.guide.ompApproval" : "cli.guide.piApproval")}</p>
+            <p>{t(cli.approvalGuideKey)}</p>
           </section>
         </div>
       </div>

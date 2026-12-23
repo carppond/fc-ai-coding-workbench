@@ -1,5 +1,7 @@
 use super::command_output_with_timeout;
-use crate::coding_cli::{executable_command, resolve_executable, resolve_program, CodingCli};
+use crate::coding_cli::{
+    executable_command, resolve_cli, resolve_executable, resolve_program, CodingCli,
+};
 use crate::errors::{AppError, AppResult};
 use serde::Serialize;
 use std::path::Path;
@@ -36,6 +38,7 @@ pub struct CliStatus {
 pub struct CliStatuses {
     pub omp: CliStatus,
     pub pi: CliStatus,
+    pub claude: CliStatus,
 }
 
 #[derive(Debug, Serialize, Clone)]
@@ -136,6 +139,10 @@ pub fn user_shell_path() -> &'static str {
             } else if let Some(home) = dirs::home_dir() {
                 paths.push(home.join(".bun").join("bin"));
             }
+            // Claude Code's native installer.
+            if let Some(home) = dirs::home_dir() {
+                paths.push(home.join(".local").join("bin"));
+            }
             paths.extend(std::env::split_paths(
                 &std::env::var_os("PATH").unwrap_or_default(),
             ));
@@ -198,7 +205,11 @@ fn install_method(cli: CodingCli, executable: Option<&Path>) -> Option<String> {
         .to_ascii_lowercase();
     let method = match cli {
         CodingCli::Omp if path.contains("/cellar/omp/") || path.contains("/homebrew/") => "brew",
-        CodingCli::Omp if path.contains("/.bun/") || path.contains("/bun/install/") => "bun",
+        CodingCli::Omp | CodingCli::Claude
+            if path.contains("/.bun/") || path.contains("/bun/install/") =>
+        {
+            "bun"
+        }
         CodingCli::Omp
             if resolved.extension().is_none()
                 || resolved.extension().is_some_and(|extension| {
@@ -209,7 +220,17 @@ fn install_method(cli: CodingCli, executable: Option<&Path>) -> Option<String> {
         {
             "native"
         }
-        CodingCli::Pi if path.contains("/node_modules/") || path.contains("/npm/") => "npm",
+        CodingCli::Pi | CodingCli::Claude
+            if path.contains("/node_modules/") || path.contains("/npm/") =>
+        {
+            "npm"
+        }
+        CodingCli::Claude if path.contains("/caskroom/") => "brew",
+        CodingCli::Claude
+            if path.contains("/.local/share/claude/") || path.contains("/.local/bin/") =>
+        {
+            "native"
+        }
         _ => return None,
     };
     Some(method.to_string())
@@ -219,15 +240,18 @@ fn install_method(cli: CodingCli, executable: Option<&Path>) -> Option<String> {
 pub async fn check_environment() -> AppResult<EnvCheckResult> {
     // Only filesystem work runs on the bounded blocking pool. Version commands
     // have independent five-second deadlines; no registry requests occur here.
-    let (path, programs, omp_method, pi_method) = super::run_blocking(|| {
-        let path = user_shell_path();
-        let programs = ["git", "node", "npm", "brew", "bun", "omp", "pi"]
-            .map(|program| resolve_program(program, path).ok());
-        let omp_method = install_method(CodingCli::Omp, programs[5].as_deref());
-        let pi_method = install_method(CodingCli::Pi, programs[6].as_deref());
-        Ok((path, programs, omp_method, pi_method))
-    })
-    .await?;
+    let (path, programs, claude, omp_method, pi_method, claude_method) =
+        super::run_blocking(|| {
+            let path = user_shell_path();
+            let programs = ["git", "node", "npm", "brew", "bun", "omp", "pi"]
+                .map(|program| resolve_program(program, path).ok());
+            let claude = resolve_cli(CodingCli::Claude, path).ok();
+            let omp_method = install_method(CodingCli::Omp, programs[5].as_deref());
+            let pi_method = install_method(CodingCli::Pi, programs[6].as_deref());
+            let claude_method = install_method(CodingCli::Claude, claude.as_deref());
+            Ok((path, programs, claude, omp_method, pi_method, claude_method))
+        })
+        .await?;
     let (
         git_version,
         node_version,
@@ -236,6 +260,7 @@ pub async fn check_environment() -> AppResult<EnvCheckResult> {
         bun_version,
         omp_version,
         pi_version,
+        claude_version,
     ) = tokio::join!(
         run_version_cmd(programs[0].as_deref(), path, &["--version"]),
         run_version_cmd(programs[1].as_deref(), path, &["--version"]),
@@ -250,6 +275,7 @@ pub async fn check_environment() -> AppResult<EnvCheckResult> {
         run_version_cmd(programs[4].as_deref(), path, &["--version"]),
         run_version_cmd(programs[5].as_deref(), path, &["--version"]),
         run_version_cmd(programs[6].as_deref(), path, &["--version"]),
+        run_version_cmd(claude.as_deref(), path, &["--version"]),
     );
     Ok(EnvCheckResult {
         git_installed: git_version.is_some(),
@@ -272,6 +298,11 @@ pub async fn check_environment() -> AppResult<EnvCheckResult> {
                 install_method: pi_version.as_ref().and(pi_method),
                 version: pi_version,
             },
+            claude: CliStatus {
+                installed: claude_version.is_some(),
+                install_method: claude_version.as_ref().and(claude_method),
+                version: claude_version,
+            },
         },
         platform: if cfg!(target_os = "macos") {
             "macos"
@@ -292,6 +323,7 @@ pub async fn check_cli_update(
     let url = match cli {
         CodingCli::Omp => "https://registry.npmjs.org/@oh-my-pi%2Fpi-coding-agent/latest",
         CodingCli::Pi => "https://registry.npmjs.org/@earendil-works%2Fpi-coding-agent/latest",
+        CodingCli::Claude => "https://registry.npmjs.org/@anthropic-ai%2Fclaude-code/latest",
     };
     let proxy = crate::proxy::get_url();
     let client = crate::proxy::build_http_client(proxy.as_deref())?;
@@ -473,6 +505,13 @@ pub async fn run_install_command(
             ("install_cli", "npm", Some(CodingCli::Pi)) => ("npm", &["install", "-g", "--ignore-scripts", "@earendil-works/pi-coding-agent"]),
             ("update_cli", _, Some(CodingCli::Omp)) => ("omp", &["update"]),
             ("update_cli", _, Some(CodingCli::Pi)) => ("pi", &["update", "--self"]),
+            // Official installers; both verify the binary's checksum before installing.
+            ("install_cli", "native", Some(CodingCli::Claude)) if cfg!(windows) => ("powershell.exe", &["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", "$ErrorActionPreference='Stop'; irm https://claude.ai/install.ps1 | iex"]),
+            ("install_cli", "native", Some(CodingCli::Claude)) => ("bash", &["-c", "set -o pipefail; curl -fsSL https://claude.ai/install.sh | bash"]),
+            ("install_cli", "npm", Some(CodingCli::Claude)) => ("npm", &["install", "-g", "@anthropic-ai/claude-code"]),
+            // `claude update` only prints instructions for Homebrew installs.
+            ("update_cli", "brew", Some(CodingCli::Claude)) => ("brew", &["upgrade", "--cask", "claude-code"]),
+            ("update_cli", _, Some(CodingCli::Claude)) => ("claude", &["update"]),
             _ => return Err(AppError::General(format!("Unsupported installation command: {command_type} / {method}; CLI installation and updates require an explicit supported CLI"))),
         };
         let (path, executable) = super::run_blocking(move || {
@@ -480,6 +519,7 @@ pub async fn run_install_command(
             let executable = match program {
                 "omp" => resolve_executable(CodingCli::Omp)?,
                 "pi" => resolve_executable(CodingCli::Pi)?,
+                "claude" => resolve_executable(CodingCli::Claude)?,
                 _ => resolve_program(program, path)?,
             };
             Ok((path, executable))
