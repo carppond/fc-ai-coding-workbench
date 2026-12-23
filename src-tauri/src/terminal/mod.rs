@@ -598,16 +598,23 @@ impl TerminalSession {
     // ── Prompt overrides per shell ──────────────────────────────────
 
     /// zsh: ZDOTDIR approach with precmd hook for self-healing prompt.
+    ///
+    /// Redirecting ZDOTDIR moves *every* startup file, so the login files the
+    /// user relies on for PATH (`~/.zprofile`, typically `brew shellenv`) must
+    /// be forwarded explicitly or `omp`, `brew`, … are "command not found" in
+    /// app terminals only. `~/.zlogin` is read after `.zshrc`; our `.zshrc`
+    /// unsets ZDOTDIR at its end so zsh resolves `~/.zlogin` itself and child
+    /// processes never inherit a path to the already-removed temp directory.
     fn setup_zsh_prompt(cmd: &mut CommandBuilder, user_home: &str, session_id: &str) {
         let dir = std::env::temp_dir().join(format!("shiguang_zsh_{}", session_id));
         if std::fs::create_dir_all(&dir).is_ok() {
-            // Source user's .zshenv (ZDOTDIR changes where zsh looks for it)
-            let mut zshenv = String::new();
-            let user_zshenv = format!("{}/.zshenv", user_home);
-            if std::path::Path::new(&user_zshenv).exists() {
-                zshenv = format!("[ -f \"{}\" ] && source \"{}\"\n", user_zshenv, user_zshenv);
+            for name in [".zshenv", ".zprofile"] {
+                let user_file = format!("{user_home}/{name}");
+                let _ = std::fs::write(
+                    dir.join(name),
+                    format!("[ -f \"{user_file}\" ] && source \"{user_file}\"\n"),
+                );
             }
-            let _ = std::fs::write(dir.join(".zshenv"), zshenv);
 
             let zshrc_content = format!(
                 r#"# Source user's original .zshrc
@@ -636,8 +643,9 @@ add-zsh-hook precmd __shiguang_prompt
 PROMPT='%F{{110}}%1~%f $ '
 RPROMPT=''
 clear
-# Self-cleanup
+# Self-cleanup; zsh then reads ~/.zlogin from $HOME and children see no ZDOTDIR.
 rm -rf "{zdotdir}" 2>/dev/null
+unset ZDOTDIR
 "#,
                 home = user_home,
                 zdotdir = dir.display(),
@@ -767,6 +775,66 @@ mod tests {
                 Some(std::ffi::OsStr::new("truecolor:clipboard:title:hyperlinks"))
             );
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn zsh_terminals_read_every_login_file_and_do_not_leak_zdotdir() {
+        if !std::path::Path::new("/bin/zsh").exists() {
+            return;
+        }
+        let home = std::env::temp_dir().join(format!("shiguang-zsh-home-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&home).unwrap();
+        for name in [".zshenv", ".zshrc", ".zlogin"] {
+            std::fs::write(
+                home.join(name),
+                format!("export SHIGUANG_ORDER=\"$SHIGUANG_ORDER{name} \"\n"),
+            )
+            .unwrap();
+        }
+        // What `brew shellenv` does for most users: PATH only exists in .zprofile.
+        std::fs::write(
+            home.join(".zprofile"),
+            "export SHIGUANG_ORDER=\"$SHIGUANG_ORDER.zprofile \"\nexport PATH=\"/shiguang-profile-bin:$PATH\"\n",
+        )
+        .unwrap();
+
+        let session_id = uuid::Uuid::new_v4().to_string();
+        let mut builder = CommandBuilder::new("/bin/zsh");
+        TerminalSession::setup_zsh_prompt(&mut builder, home.to_str().unwrap(), &session_id);
+        let zdotdir = builder.get_env("ZDOTDIR").unwrap().to_owned();
+
+        let output = std::process::Command::new("/bin/zsh")
+            .args([
+                "-l",
+                "-i",
+                "-c",
+                "print -r -- \"ORDER=$SHIGUANG_ORDER\"; print -r -- \"PATH=$PATH\"; \
+                 print -r -- \"ZDOTDIR=${ZDOTDIR-unset}\"; \
+                 print -r -- \"CHILD=$(/usr/bin/env | grep -c '^ZDOTDIR=')\"",
+            ])
+            .env_clear()
+            .env("HOME", &home)
+            .env("PATH", "/usr/bin:/bin")
+            .env("TERM", "dumb")
+            .env("ZDOTDIR", &zdotdir)
+            .output()
+            .unwrap();
+        std::fs::remove_dir_all(&home).unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success(),
+            "{stdout}\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(stdout.contains("ORDER=.zshenv .zprofile .zshrc .zlogin "), "{stdout}");
+        assert!(stdout.contains("PATH=/shiguang-profile-bin:"), "{stdout}");
+        assert!(stdout.contains("ZDOTDIR=unset"), "{stdout}");
+        assert!(stdout.contains("CHILD=0"), "{stdout}");
+        assert!(
+            !std::path::Path::new(&zdotdir).exists(),
+            "temp ZDOTDIR was not removed"
+        );
     }
 
     #[cfg(windows)]

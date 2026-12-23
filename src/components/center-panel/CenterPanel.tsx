@@ -110,7 +110,7 @@ const MemoTerminalWrapper = memo(function MemoTerminalWrapper({
 });
 
 export function CenterPanel() {
-  const { activeProject } = useProjectStore();
+  const { activeProject, loaded: projectsLoaded } = useProjectStore();
   const openFilePath = useFileStore((s) => s.openFilePath);
   const closeFile = useFileStore((s) => s.closeFile);
   const isDirty = useFileStore((s) => s.isDirty);
@@ -197,20 +197,23 @@ export function CenterPanel() {
     return activePaneIdRef.current.get(tab.id) || firstPaneId(tab.layout);
   }, []);
 
-  /* ── 项目切换重置 ── */
-  const prevProjectIdRef = useRef(projectId);
+  /* ── 项目切换重置 ──
+   * Terminals mount only after the restored project is known, so the first
+   * resolved projectId is the starting point, not a switch. */
+  const prevProjectIdRef = useRef<string | null | undefined>(undefined);
   useEffect(() => {
-    if (projectId !== null && projectId !== prevProjectIdRef.current) {
-      tabCounterRef.current = 1;
-      const tab = makeTab("Terminal 1");
-      setTabs([tab]);
-      setActiveTabId(tab.id);
-      activePaneIdRef.current.clear();
-      portalHostRef.current.clear();
-      setFocusedPaneId(null);
-    }
+    if (!projectsLoaded) return;
+    const previous = prevProjectIdRef.current;
     prevProjectIdRef.current = projectId;
-  }, [projectId]);
+    if (previous === undefined || projectId === null || projectId === previous) return;
+    tabCounterRef.current = 1;
+    const tab = makeTab("Terminal 1");
+    setTabs([tab]);
+    setActiveTabId(tab.id);
+    activePaneIdRef.current.clear();
+    portalHostRef.current.clear();
+    setFocusedPaneId(null);
+  }, [projectId, projectsLoaded]);
 
   /* ── 右键菜单 click-outside dismiss ── */
   useEffect(() => {
@@ -851,8 +854,9 @@ export function CenterPanel() {
         </div>
       </div>
 
-      {/* Terminal 实例 — 通过 portal 渲染到持久化 DOM 容器，layout 变化不会卸载 */}
-      {tabs.flatMap((tab) => {
+      {/* Terminal 实例 — 通过 portal 渲染到持久化 DOM 容器，layout 变化不会卸载。
+          项目列表就绪前不生成 PTY：此前首个 shell 会先在 HOME 启动再被替换。 */}
+      {projectsLoaded && tabs.flatMap((tab) => {
         const isTabActive = activeTabId === tab.id && activeTab === "terminal";
         const multiPane = countLeaves(tab.layout) > 1;
         return collectLeaves(tab.layout).map((leaf) => {

@@ -14,7 +14,7 @@ import { warmupTerminal } from "../../ipc/commands";
 
 export function AppShell() {
   const { loadSettings, loading, preloadEnvCheck } = useSettingsStore();
-  const { loadProjects, openProject, activeProject, loading: projectsLoading } = useProjectStore();
+  const { loadProjects, openProject, activeProject, loaded: projectsLoaded } = useProjectStore();
   const { t, loadLocale } = useI18n();
   const [quickOpenVisible, setQuickOpenVisible] = useState(false);
 
@@ -69,7 +69,7 @@ export function AppShell() {
   return (
     <div className="app-shell">
       <TopBar />
-      {!projectsLoading && !activeProject && (
+      {projectsLoaded && !activeProject && (
         <section className="workspace-start" aria-labelledby="workspace-start-title">
           <div className="workspace-start__copy">
             <h1 className="workspace-start__title" id="workspace-start-title">{t("workspace.startTitle")}</h1>

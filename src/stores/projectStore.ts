@@ -9,7 +9,8 @@ interface ProjectState {
   activeProject: Project | null;
   gitContextPath: string | null; // 右侧源代码管理当前操作的项目路径（文件树点击切换，不影响终端）
   selectedProjectIds: Set<string>; // 勾选的项目，同时显示在文件树和 Git 面板
-  loading: boolean;
+  /** First `loadProjects` has settled; the restored project (if any) is known. */
+  loaded: boolean;
 
   loadProjects: () => Promise<void>;
   openProject: () => Promise<void>;
@@ -42,10 +43,9 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
   activeProject: null,
   gitContextPath: null,
   selectedProjectIds: new Set<string>(),
-  loading: false,
+  loaded: false,
 
   loadProjects: async () => {
-    set({ loading: true });
     try {
       const [projects, savedIds] = await Promise.all([
         ipc.listProjects(),
@@ -72,9 +72,9 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
         }
       }
 
-      set({ projects, activeProject: active, selectedProjectIds, loading: false });
+      set({ projects, activeProject: active, selectedProjectIds, loaded: true });
     } catch {
-      set({ loading: false });
+      set({ loaded: true });
     }
   },
 
